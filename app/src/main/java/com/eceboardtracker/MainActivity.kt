@@ -78,7 +78,7 @@ class MainActivity : Activity() {
         scroll.addView(content)
         root.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
         val nav = LinearLayout(this).apply {
-            setBackgroundColor(Color.WHITE)
+           setBackgroundColor(navy)
             gravity = Gravity.CENTER
         }
         nav.addView(navButton("Dashboard") { showDashboard() }, LinearLayout.LayoutParams(0, 54, 1f))
@@ -93,8 +93,8 @@ class MainActivity : Activity() {
         text = label
         textSize = 12f
         isAllCaps = false
-        setTextColor(navy)
-        setBackgroundColor(Color.WHITE)
+        setTextColor(Color.WHITE)
+setBackgroundColor(Color.rgb(37, 99, 235))
         setOnClickListener { action() }
     }
 
