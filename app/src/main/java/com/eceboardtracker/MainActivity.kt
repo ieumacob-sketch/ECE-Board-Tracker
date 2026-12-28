@@ -3,6 +3,9 @@ package com.eceboardtracker
 import android.app.Activity
 import android.app.AlertDialog
 import android.os.Bundle
+import android.content.Intent
+import android.net.Uri
+import android.provider.OpenableColumns
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
@@ -50,6 +53,9 @@ class MainActivity : Activity() {
     private val bg = Color.rgb(246, 248, 252)
     private val prefs by lazy { getSharedPreferences("ece_tracker", MODE_PRIVATE) }
     private val records = mutableListOf<ScoreRecord>()
+    private data class Reviewer(val name: String, val uri: String, val subject: String, val type: String)
+    private val reviewers = mutableListOf<Reviewer>()
+    private val reviewerPickerRequest = 4102
     private lateinit var content: LinearLayout
     private var currentScreen = "dashboard"
     private var selectedSubject = ""
@@ -57,6 +63,7 @@ class MainActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         loadRecords()
+        loadReviewers()
         showDashboard()
     }
 
@@ -64,7 +71,7 @@ class MainActivity : Activity() {
     override fun onBackPressed() {
         when (currentScreen) {
             "subject" -> showDashboard()
-            "add", "history" -> showDashboard()
+            "add", "history", "reviewers" -> showDashboard()
             else -> super.onBackPressed()
         }
     }
@@ -169,6 +176,8 @@ class MainActivity : Activity() {
         nav.addView(navButton("Add Score") { showAddScore() },
             LinearLayout.LayoutParams(0, 56, 1f))
         nav.addView(navButton("History") { showHistory() },
+            LinearLayout.LayoutParams(0, 56, 1f))
+        nav.addView(navButton("Reviewers") { showReviewers() },
             LinearLayout.LayoutParams(0, 56, 1f))
         root.addView(nav)
 
@@ -303,6 +312,19 @@ class MainActivity : Activity() {
                 "Averages are calculated from your recorded test percentages."
         ))
         addCard(note)
+
+        val reviewerCard = card()
+        reviewerCard.addView(text("REVIEWER LIBRARY", 17f, true))
+        reviewerCard.addView(text("Save your PDF, Word, and PowerPoint reviewers here."))
+        val openReviewers = Button(this).apply {
+            text = "Open Reviewer Library"
+            isAllCaps = false
+            setTextColor(Color.WHITE)
+            setBackgroundColor(blue)
+            setOnClickListener { showReviewers() }
+        }
+        reviewerCard.addView(openReviewers)
+        addCard(reviewerCard)
     }
 
     private fun showSubjectTests(subject: String) {
@@ -414,6 +436,128 @@ class MainActivity : Activity() {
             }
         }
         addCard(form)
+    }
+
+    private fun loadReviewers() {
+        reviewers.clear()
+        val arr = JSONArray(prefs.getString("reviewers", "[]") ?: "[]")
+        for (i in 0 until arr.length()) {
+            val o = arr.getJSONObject(i)
+            reviewers.add(Reviewer(o.optString("name"), o.optString("uri"), o.optString("subject"), o.optString("type")))
+        }
+    }
+
+    private fun saveReviewers() {
+        val arr = JSONArray()
+        reviewers.forEach { r ->
+            arr.put(JSONObject().put("name", r.name).put("uri", r.uri).put("subject", r.subject).put("type", r.type))
+        }
+        prefs.edit().putString("reviewers", arr.toString()).apply()
+    }
+
+    private fun showReviewers() {
+        currentScreen = "reviewers"
+        base("REVIEWER LIBRARY", backAction = { showDashboard() })
+        addCard(card().apply {
+            addView(text("Upload a reviewer", 17f, true))
+            addView(text("Supported formats: PDF (.pdf), Word (.docx), and PowerPoint (.pptx)."))
+            val upload = Button(this@MainActivity).apply {
+                text = "Choose reviewer file"
+                isAllCaps = false
+                setTextColor(Color.WHITE)
+                setBackgroundColor(blue)
+                setOnClickListener { openReviewerPicker() }
+            }
+            addView(upload)
+        })
+
+        addCard(card().apply {
+            addView(text("SAVED REVIEWERS (${reviewers.size})", 17f, true))
+            if (reviewers.isEmpty()) {
+                addView(text("No reviewers uploaded yet."))
+            } else {
+                reviewers.forEach { reviewer ->
+                    addView(text(reviewer.name, 15f, true))
+                    addView(text("${reviewer.subject} • ${reviewer.type}" , 12f))
+                    val row = LinearLayout(this@MainActivity).apply { orientation = LinearLayout.HORIZONTAL }
+                    val open = Button(this@MainActivity).apply {
+                        text = "Open file"; isAllCaps = false
+                        setOnClickListener {
+                            try { startActivity(Intent(Intent.ACTION_VIEW).setDataAndType(Uri.parse(reviewer.uri), mimeFor(reviewer.type)).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)) }
+                            catch (_: Exception) { toast("No app found to open this file.") }
+                        }
+                    }
+                    val delete = Button(this@MainActivity).apply {
+                        text = "Delete"; isAllCaps = false
+                        setOnClickListener {
+                            AlertDialog.Builder(this@MainActivity).setTitle("Delete reviewer?")
+                                .setMessage("Remove ${reviewer.name} from your library?")
+                                .setNegativeButton("Cancel", null)
+                                .setPositiveButton("Delete") { _, _ -> reviewers.remove(reviewer); saveReviewers(); showReviewers() }.show()
+                        }
+                    }
+                    row.addView(open, LinearLayout.LayoutParams(0, -2, 1f))
+                    row.addView(delete, LinearLayout.LayoutParams(0, -2, 1f))
+                    addView(row)
+                    val line = View(this@MainActivity).apply { setBackgroundColor(Color.LTGRAY) }
+                    addView(line, LinearLayout.LayoutParams(-1, 1))
+                }
+            }
+        })
+
+        addCard(card().apply {
+            addView(text("AI QUIZ GENERATION", 17f, true))
+            addView(text("The reviewer upload and library are ready in this stage. AI question generation is not connected yet; it needs a secure online service so your API key is not stored inside the app."))
+            addView(text("Planned quiz sizes: 10 • 20 • 30 • 40 • 50 questions. Default: 30." , 13f, true))
+        })
+    }
+
+    private fun openReviewerPicker() {
+        val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = "*/*"
+            putExtra(Intent.EXTRA_MIME_TYPES, arrayOf(
+                "application/pdf",
+                "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+                "application/vnd.openxmlformats-officedocument.presentationml.presentation"
+            ))
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION)
+        }
+        startActivityForResult(intent, reviewerPickerRequest)
+    }
+
+    @Deprecated("Deprecated by Android, retained for compatibility with this simple Activity project")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode != reviewerPickerRequest || resultCode != RESULT_OK) return
+        val uri = data?.data ?: return
+        val mime = contentResolver.getType(uri) ?: ""
+        val type = when {
+            mime == "application/pdf" || uri.toString().lowercase().endsWith(".pdf") -> "PDF"
+            mime.contains("wordprocessingml") || uri.toString().lowercase().endsWith(".docx") -> "Word (.docx)"
+            mime.contains("presentationml") || uri.toString().lowercase().endsWith(".pptx") -> "PowerPoint (.pptx)"
+            else -> { toast("Please choose a PDF, DOCX, or PPTX file."); return }
+        }
+        var name = "Reviewer file"
+        contentResolver.query(uri, null, null, null, null)?.use { cursor ->
+            val column = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+            if (cursor.moveToFirst() && column >= 0) name = cursor.getString(column) ?: name
+        }
+        try { contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) } catch (_: Exception) { }
+        val subjectNames = subjects.toTypedArray()
+        AlertDialog.Builder(this).setTitle("Choose a subject for $name")
+            .setItems(subjectNames) { _, which ->
+                reviewers.add(0, Reviewer(name, uri.toString(), subjectNames[which], type))
+                saveReviewers()
+                toast("Reviewer saved!")
+                showReviewers()
+            }.setOnCancelListener { showReviewers() }.show()
+    }
+
+    private fun mimeFor(type: String): String = when (type) {
+        "PDF" -> "application/pdf"
+        "Word (.docx)" -> "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+        else -> "application/vnd.openxmlformats-officedocument.presentationml.presentation"
     }
 
     private fun showHistory() {
