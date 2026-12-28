@@ -47,7 +47,13 @@ data class ScoreRecord(
 }
 
 class MainActivity : Activity() {
-    private val subjects = listOf("ESAT", "MATH", "GEAS", "ELEX")
+    private val subjects = mutableListOf("ESAT", "MATH", "GEAS", "ELEX")
+    private fun saveSubjects() { prefs.edit().putString("subjects", JSONArray(subjects).toString()).apply() }
+    private fun loadSubjects() {
+        val raw = prefs.getString("subjects", null) ?: return
+        val arr = JSONArray(raw)
+        if (arr.length() == 4) { subjects.clear(); for (i in 0 until arr.length()) subjects.add(arr.optString(i)) }
+    }
     private val navy = Color.rgb(16, 33, 58)
     private val blue = Color.rgb(37, 99, 235)
     private val bg = Color.rgb(246, 248, 252)
@@ -63,6 +69,7 @@ class MainActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         loadRecords()
+        loadSubjects()
         loadReviewers()
         showDashboard()
     }
@@ -71,7 +78,7 @@ class MainActivity : Activity() {
     override fun onBackPressed() {
         when (currentScreen) {
             "subject" -> showDashboard()
-            "add", "history", "reviewers" -> showDashboard()
+            "add", "history", "reviewers", "flashcards" -> showDashboard()
             else -> super.onBackPressed()
         }
     }
@@ -220,6 +227,11 @@ class MainActivity : Activity() {
         currentScreen = "dashboard"
         selectedSubject = ""
         base("EKON • ECE BOARD TRACKER")
+        val editSubjects = Button(this).apply {
+            text = "Edit Subject Names"; isAllCaps = false
+            setOnClickListener { editSubjectsDialog() }
+        }
+        addCard(editSubjects)
 
         val overall = if (records.isEmpty()) null else records.map { it.percent }.average()
         val summary = card()
@@ -245,7 +257,7 @@ class MainActivity : Activity() {
                 setPadding(0, 8, 0, 8)
                 isClickable = true
                 isFocusable = true
-                setOnClickListener { showSubjectTests(subject) }
+                setOnClickListener { showSubjectDashboard(subject) }
             }
             val label = TextView(this).apply {
                 text = subject
@@ -327,10 +339,70 @@ class MainActivity : Activity() {
         addCard(reviewerCard)
     }
 
+    private fun showSubjectDashboard(subject: String) {
+        currentScreen = "subject"
+        selectedSubject = subject
+        base("$subject DASHBOARD", backAction = { showDashboard() })
+        val list = records.filter { it.subject == subject }
+        val avg = if (list.isEmpty()) 0.0 else list.map { it.percent }.average()
+        val best = list.maxOfOrNull { it.percent } ?: 0.0
+        addCard(card().apply {
+            addView(text("$subject PERFORMANCE", 17f, true))
+            addView(text("Average score: ${String.format(Locale.US, "%.1f%%", avg)}", 20f, true))
+            addView(text("Best score: ${String.format(Locale.US, "%.1f%%", best)}"))
+            addView(text("${list.size} practice test(s) recorded"))
+        })
+        addCard(card().apply {
+            addView(text("STUDY TOOLS", 17f, true))
+            addView(actionButton("Practice Test History") { showSubjectTests(subject) })
+            addView(actionButton("Reviewer Library") { showReviewers(subject) })
+            addView(actionButton("Flashcards") { showFlashcards(subject) })
+            addView(actionButton("AI Quiz (up to 50 questions)") {
+                AlertDialog.Builder(this@MainActivity).setTitle("AI Quiz")
+                    .setMessage("AI quiz generation will be connected after the secure AI service is configured.")
+                    .setPositiveButton("OK", null).show()
+            })
+        })
+    }
+
+    private fun actionButton(label: String, action: () -> Unit) = Button(this).apply {
+        text = label; isAllCaps = false; setOnClickListener { action() }
+    }
+
+    private fun editSubjectsDialog() {
+        val fields = subjects.map { name -> EditText(this).apply { setText(name); hint = "Subject name" } }
+        val wrap = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(24, 8, 24, 0) }
+        fields.forEach { wrap.addView(it) }
+        AlertDialog.Builder(this).setTitle("Edit four subjects").setView(wrap)
+            .setNegativeButton("Cancel", null)
+            .setPositiveButton("Save") { _, _ ->
+                val names = fields.map { it.text.toString().trim() }
+                if (names.any { it.isBlank() } || names.distinct().size != 4) {
+                    toast("Enter four different, non-empty subject names.")
+                } else {
+                    val old = subjects.toList()
+                    records.replaceAll { r -> r.copy(subject = names[old.indexOf(r.subject).takeIf { it >= 0 } ?: 0]) }
+                    reviewers.replaceAll { r -> r.copy(subject = names[old.indexOf(r.subject).takeIf { it >= 0 } ?: 0]) }
+                    subjects.clear(); subjects.addAll(names); saveSubjects(); saveRecords(); saveReviewers(); showDashboard()
+                    toast("Subject names updated.")
+                }
+            }.show()
+    }
+
+    private fun showFlashcards(subject: String) {
+        currentScreen = "flashcards"
+        base("$subject FLASHCARDS", backAction = { showSubjectDashboard(subject) })
+        addCard(card().apply {
+            addView(text("Flashcards", 19f, true))
+            addView(text("Your flashcard study screen is ready for AI-generated cards from your selected reviewer."))
+            addView(text("AI flashcard generation is not connected yet. It will use only the uploaded reviewer when the secure AI service is added."))
+        })
+    }
+
     private fun showSubjectTests(subject: String) {
         currentScreen = "subject"
         selectedSubject = subject
-        base(subject, backAction = { showDashboard() })
+        base("$subject TEST HISTORY", backAction = { showSubjectDashboard(subject) })
 
         val subjectRecords = records.filter { it.subject == subject }
         val summary = card()
@@ -455,9 +527,9 @@ class MainActivity : Activity() {
         prefs.edit().putString("reviewers", arr.toString()).apply()
     }
 
-    private fun showReviewers() {
+    private fun showReviewers(subjectFilter: String? = null) {
         currentScreen = "reviewers"
-        base("REVIEWER LIBRARY", backAction = { showDashboard() })
+        base("REVIEWER LIBRARY", backAction = { if (subjectFilter != null) showSubjectDashboard(subjectFilter) else showDashboard() })
         addCard(card().apply {
             addView(text("Upload a reviewer", 17f, true))
             addView(text("Supported formats: PDF (.pdf), Word (.docx), and PowerPoint (.pptx)."))
@@ -476,7 +548,7 @@ class MainActivity : Activity() {
             if (reviewers.isEmpty()) {
                 addView(text("No reviewers uploaded yet."))
             } else {
-                reviewers.forEach { reviewer ->
+                reviewers.filter { subjectFilter == null || it.subject == subjectFilter }.forEach { reviewer ->
                     addView(text(reviewer.name, 15f, true))
                     addView(text("${reviewer.subject} • ${reviewer.type}" , 12f))
                     val row = LinearLayout(this@MainActivity).apply { orientation = LinearLayout.HORIZONTAL }
