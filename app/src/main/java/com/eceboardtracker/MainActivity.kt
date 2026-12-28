@@ -1,9 +1,11 @@
 package com.eceboardtracker
 
 import android.app.Activity
+import android.app.AlertDialog
 import android.os.Bundle
 import android.graphics.Color
 import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
 import android.view.Gravity
 import android.view.View
 import android.widget.*
@@ -14,16 +16,29 @@ import java.util.Date
 import java.util.Locale
 
 data class ScoreRecord(
-    val subject: String, val correct: Int, val total: Int,
-    val date: String, val note: String
+    val subject: String,
+    val correct: Int,
+    val total: Int,
+    val date: String,
+    val note: String
 ) {
-    val percent: Double get() = if (total > 0) correct * 100.0 / total else 0.0
-    fun json() = JSONObject().put("subject", subject).put("correct", correct)
-        .put("total", total).put("date", date).put("note", note)
+    val percent: Double
+        get() = if (total > 0) correct * 100.0 / total else 0.0
+
+    fun json() = JSONObject()
+        .put("subject", subject)
+        .put("correct", correct)
+        .put("total", total)
+        .put("date", date)
+        .put("note", note)
+
     companion object {
         fun from(o: JSONObject) = ScoreRecord(
-            o.optString("subject"), o.optInt("correct"), o.optInt("total"),
-            o.optString("date"), o.optString("note")
+            o.optString("subject"),
+            o.optInt("correct"),
+            o.optInt("total"),
+            o.optString("date"),
+            o.optString("note")
         )
     }
 }
@@ -36,6 +51,8 @@ class MainActivity : Activity() {
     private val prefs by lazy { getSharedPreferences("ece_tracker", MODE_PRIVATE) }
     private val records = mutableListOf<ScoreRecord>()
     private lateinit var content: LinearLayout
+    private var currentScreen = "dashboard"
+    private var selectedSubject = ""
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -43,11 +60,22 @@ class MainActivity : Activity() {
         showDashboard()
     }
 
+    @Suppress("DEPRECATION")
+    override fun onBackPressed() {
+        when (currentScreen) {
+            "subject" -> showDashboard()
+            "add", "history" -> showDashboard()
+            else -> super.onBackPressed()
+        }
+    }
+
     private fun loadRecords() {
         records.clear()
         val raw = prefs.getString("records", "[]") ?: "[]"
         val arr = JSONArray(raw)
-        for (i in 0 until arr.length()) records.add(ScoreRecord.from(arr.getJSONObject(i)))
+        for (i in 0 until arr.length()) {
+            records.add(ScoreRecord.from(arr.getJSONObject(i)))
+        }
     }
 
     private fun saveRecords() {
@@ -56,20 +84,73 @@ class MainActivity : Activity() {
         prefs.edit().putString("records", arr.toString()).apply()
     }
 
-    private fun base(title: String): LinearLayout {
+    private fun base(title: String, backAction: (() -> Unit)? = null): LinearLayout {
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setBackgroundColor(bg)
         }
-        val header = TextView(this).apply {
-            text = title
-            textSize = 22f
-            setTextColor(Color.WHITE)
-            setTypeface(null, Typeface.BOLD)
-            setPadding(20, 22, 20, 22)
+
+        val header = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(12, 10, 16, 10)
             setBackgroundColor(navy)
         }
+
+        if (backAction != null) {
+            val back = Button(this).apply {
+                text = "‹"
+                textSize = 32f
+                isAllCaps = false
+                setTextColor(Color.WHITE)
+                setBackgroundColor(Color.TRANSPARENT)
+                minWidth = 48
+                minHeight = 48
+                setPadding(0, 0, 0, 4)
+                contentDescription = "Back"
+                setOnClickListener { backAction() }
+            }
+            header.addView(back, LinearLayout.LayoutParams(52, 52))
+        }
+
+        // If res/drawable/ekon_logo.png is added, it appears here automatically.
+        val logoId = resources.getIdentifier("ekon_logo", "drawable", packageName)
+        if (logoId != 0) {
+            val logo = ImageView(this).apply {
+                setImageResource(logoId)
+                scaleType = ImageView.ScaleType.CENTER_CROP
+                contentDescription = "EKON app logo"
+            }
+            header.addView(logo, LinearLayout.LayoutParams(42, 42).apply {
+                rightMargin = 10
+            })
+        } else {
+            val logoFallback = TextView(this).apply {
+                text = "E"
+                textSize = 22f
+                setTextColor(Color.WHITE)
+                setTypeface(null, Typeface.BOLD)
+                gravity = Gravity.CENTER
+                background = GradientDrawable().apply {
+                    shape = GradientDrawable.OVAL
+                    setColor(blue)
+                }
+            }
+            header.addView(logoFallback, LinearLayout.LayoutParams(42, 42).apply {
+                rightMargin = 10
+            })
+        }
+
+        val heading = TextView(this).apply {
+            text = title
+            textSize = 19f
+            setTextColor(Color.WHITE)
+            setTypeface(null, Typeface.BOLD)
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        header.addView(heading, LinearLayout.LayoutParams(0, -2, 1f))
         root.addView(header)
+
         val scroll = ScrollView(this)
         content = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -77,14 +158,20 @@ class MainActivity : Activity() {
         }
         scroll.addView(content)
         root.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
+
         val nav = LinearLayout(this).apply {
-           setBackgroundColor(navy)
+            orientation = LinearLayout.HORIZONTAL
+            setBackgroundColor(navy)
             gravity = Gravity.CENTER
         }
-        nav.addView(navButton("Dashboard") { showDashboard() }, LinearLayout.LayoutParams(0, 54, 1f))
-        nav.addView(navButton("Add score") { showAddScore() }, LinearLayout.LayoutParams(0, 54, 1f))
-        nav.addView(navButton("History") { showHistory() }, LinearLayout.LayoutParams(0, 54, 1f))
+        nav.addView(navButton("Dashboard") { showDashboard() },
+            LinearLayout.LayoutParams(0, 56, 1f))
+        nav.addView(navButton("Add Score") { showAddScore() },
+            LinearLayout.LayoutParams(0, 56, 1f))
+        nav.addView(navButton("History") { showHistory() },
+            LinearLayout.LayoutParams(0, 56, 1f))
         root.addView(nav)
+
         setContentView(root)
         return content
     }
@@ -94,7 +181,7 @@ class MainActivity : Activity() {
         textSize = 12f
         isAllCaps = false
         setTextColor(Color.WHITE)
-setBackgroundColor(Color.rgb(37, 99, 235))
+        setBackgroundColor(blue)
         setOnClickListener { action() }
     }
 
@@ -121,72 +208,175 @@ setBackgroundColor(Color.rgb(37, 99, 235))
     }
 
     private fun showDashboard() {
-        base("ECE BOARD EXAM TRACKER")
+        currentScreen = "dashboard"
+        selectedSubject = ""
+        base("EKON • ECE BOARD TRACKER")
+
         val overall = if (records.isEmpty()) null else records.map { it.percent }.average()
-        val c = card()
-        c.addView(text("Overall practice average", 14f))
-        c.addView(text(overall?.let { String.format(Locale.US, "%.1f%%", it) } ?: "No scores yet", 30f, true))
-        c.addView(text("${records.size} practice test(s) recorded", 13f))
-        addCard(c)
+        val summary = card()
+        summary.addView(text("Overall practice average", 14f))
+        summary.addView(text(
+            overall?.let { String.format(Locale.US, "%.1f%%", it) } ?: "No scores yet",
+            30f, true
+        ))
+        summary.addView(text("${records.size} practice test(s) recorded", 13f))
+        addCard(summary)
 
         val subjectCard = card()
         subjectCard.addView(text("SUBJECT PERFORMANCE", 17f, true))
-        subjects.forEach { s ->
-            val list = records.filter { it.subject == s }
-            val avg = if (list.isEmpty()) null else list.map { it.percent }.average()
-            subjectCard.addView(text("$s   " + (avg?.let { String.format(Locale.US, "%.1f%%", it) } ?: "No data"), 16f, true))
-            val bar = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
+        subjectCard.addView(text("Tap a subject to see its individual tests.", 12f))
+        subjects.forEach { subject ->
+            val subjectRecords = records.filter { it.subject == subject }
+            val avg = if (subjectRecords.isEmpty()) null
+                else subjectRecords.map { it.percent }.average()
+
+            val subjectRow = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(0, 8, 0, 8)
+                isClickable = true
+                isFocusable = true
+                setOnClickListener { showSubjectTests(subject) }
+            }
+            val label = TextView(this).apply {
+                text = subject
+                textSize = 16f
+                setTextColor(navy)
+                setTypeface(null, Typeface.BOLD)
+            }
+            subjectRow.addView(label, LinearLayout.LayoutParams(0, -2, 1f))
+            subjectRow.addView(text(
+                avg?.let { String.format(Locale.US, "%.1f%%", it) } ?: "No data",
+                15f, true
+            ))
+            subjectRow.addView(text("  ›", 22f, true))
+            subjectCard.addView(subjectRow)
+
+            val bar = ProgressBar(this, null,
+                android.R.attr.progressBarStyleHorizontal).apply {
                 max = 100
                 progress = avg?.toInt() ?: 0
-                progressTintList = android.content.res.ColorStateList.valueOf(blue)
+                progressTintList =
+                    android.content.res.ColorStateList.valueOf(blue)
             }
-            subjectCard.addView(bar, LinearLayout.LayoutParams(-1, 12))
-            subjectCard.addView(text("${list.size} test(s)", 12f))
+            subjectCard.addView(bar, LinearLayout.LayoutParams(-1, 10))
+            subjectCard.addView(text("${subjectRecords.size} test(s) • Tap to open", 12f))
+            val divider = View(this).apply {
+                setBackgroundColor(Color.rgb(225, 229, 235))
+            }
+            subjectCard.addView(divider, LinearLayout.LayoutParams(-1, 1))
         }
         addCard(subjectCard)
 
         val analysis = card()
         analysis.addView(text("REVIEW PRIORITY", 17f, true))
-        val ranked = subjects.mapNotNull { s ->
-            val l = records.filter { it.subject == s }
-            if (l.isEmpty()) null else s to l.map { it.percent }.average()
+        val ranked = subjects.mapNotNull { subject ->
+            val list = records.filter { it.subject == subject }
+            if (list.isEmpty()) null else subject to list.map { it.percent }.average()
         }.sortedBy { it.second }
+
         if (ranked.isEmpty()) {
             analysis.addView(text("Add your first score to see which subject needs the most attention."))
         } else {
-            analysis.addView(text("Needs most attention: ${ranked.first().first} (${String.format(Locale.US, "%.1f%%", ranked.first().second)})", 16f, true))
-            if (ranked.size > 1) analysis.addView(text("Strongest recorded subject: ${ranked.last().first} (${String.format(Locale.US, "%.1f%%", ranked.last().second)})"))
-            analysis.addView(text("Tip: Prioritize the lowest average, then take another practice test to measure improvement.", 13f))
+            analysis.addView(text(
+                "Needs most attention: ${ranked.first().first} " +
+                    "(${String.format(Locale.US, "%.1f%%", ranked.first().second)})",
+                16f, true
+            ))
+            if (ranked.size > 1) {
+                analysis.addView(text(
+                    "Strongest recorded subject: ${ranked.last().first} " +
+                        "(${String.format(Locale.US, "%.1f%%", ranked.last().second)})"
+                ))
+            }
+            analysis.addView(text(
+                "Tip: Prioritize the lowest average, then take another practice test to measure improvement.",
+                13f
+            ))
         }
         addCard(analysis)
+
         val note = card()
         note.addView(text("How scoring works", 16f, true))
-        note.addView(text("Percentage = correct answers ÷ total questions × 100. Averages are calculated from your recorded test percentages."))
+        note.addView(text(
+            "Percentage = correct answers ÷ total questions × 100. " +
+                "Averages are calculated from your recorded test percentages."
+        ))
         addCard(note)
     }
 
+    private fun showSubjectTests(subject: String) {
+        currentScreen = "subject"
+        selectedSubject = subject
+        base(subject, backAction = { showDashboard() })
+
+        val subjectRecords = records.filter { it.subject == subject }
+        val summary = card()
+        summary.addView(text("$subject TEST HISTORY", 17f, true))
+        summary.addView(text("${subjectRecords.size} practice test(s) recorded"))
+        addCard(summary)
+
+        if (subjectRecords.isEmpty()) {
+            addCard(card().apply {
+                addView(text("No $subject tests yet. Tap Add Score to record your first test."))
+            })
+            return
+        }
+
+        // Records are stored newest-first. Numbering is based on entry order:
+        // the earliest saved record is Test 1, then Test 2, and so on.
+        subjectRecords.forEachIndexed { index, record ->
+            val testNumber = subjectRecords.size - index
+            val testCard = card()
+            testCard.addView(text("Test $testNumber", 18f, true))
+            testCard.addView(text(
+                String.format(Locale.US, "%.1f%%", record.percent), 26f, true
+            ))
+            testCard.addView(text(
+                "${record.correct} correct out of ${record.total} • ${record.date}", 13f
+            ))
+            if (record.note.isNotBlank()) {
+                testCard.addView(text("Note: ${record.note}", 13f))
+            }
+            testCard.addView(deleteButton(record) {
+                showSubjectTests(subject)
+            })
+            addCard(testCard)
+        }
+    }
+
     private fun showAddScore() {
-        base("ADD PRACTICE SCORE")
+        currentScreen = "add"
+        base("ADD PRACTICE SCORE", backAction = { showDashboard() })
+
         val form = card()
         form.addView(text("Subject", 15f, true))
         val spinner = Spinner(this)
-        spinner.adapter = ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item, subjects)
+        spinner.adapter = ArrayAdapter(
+            this, android.R.layout.simple_spinner_dropdown_item, subjects
+        )
         form.addView(spinner)
+
         form.addView(text("Correct answers", 15f, true))
         val correct = EditText(this).apply {
             hint = "e.g. 35"
             inputType = android.text.InputType.TYPE_CLASS_NUMBER
         }
         form.addView(correct)
+
         form.addView(text("Total questions", 15f, true))
         val total = EditText(this).apply {
             hint = "e.g. 50"
             inputType = android.text.InputType.TYPE_CLASS_NUMBER
         }
         form.addView(total)
-        form.addView(text("Notes (optional)", 15f, true))
-        val note = EditText(this).apply { hint = "Topic, reviewer, or test name" }
+
+        form.addView(text("Test name or notes (optional)", 15f, true))
+        val note = EditText(this).apply {
+            hint = "e.g. Test 1 - Algebra / Reviewer"
+        }
         form.addView(note)
+
         val save = Button(this).apply {
             text = "Save score"
             isAllCaps = false
@@ -194,18 +384,32 @@ setBackgroundColor(Color.rgb(37, 99, 235))
             setBackgroundColor(blue)
         }
         form.addView(save)
+
         save.setOnClickListener {
-            val c = correct.text.toString().toIntOrNull()
-            val t = total.text.toString().toIntOrNull()
+            val correctCount = correct.text.toString().toIntOrNull()
+            val totalCount = total.text.toString().toIntOrNull()
             when {
-                c == null || t == null || t <= 0 -> toast("Enter valid numbers for correct and total.")
-                c < 0 || c > t -> toast("Correct answers must be between 0 and total questions.")
+                correctCount == null || totalCount == null || totalCount <= 0 ->
+                    toast("Enter valid numbers for correct and total.")
+                correctCount < 0 || correctCount > totalCount ->
+                    toast("Correct answers must be between 0 and total questions.")
                 else -> {
-                    val date = SimpleDateFormat("yyyy-MM-dd", Locale.getDefault()).format(Date())
-                    records.add(0, ScoreRecord(spinner.selectedItem.toString(), c, t, date, note.text.toString().trim()))
+                    val date = SimpleDateFormat(
+                        "yyyy-MM-dd", Locale.getDefault()
+                    ).format(Date())
+                    records.add(
+                        0,
+                        ScoreRecord(
+                            spinner.selectedItem.toString(),
+                            correctCount,
+                            totalCount,
+                            date,
+                            note.text.toString().trim()
+                        )
+                    )
                     saveRecords()
                     toast("Score saved!")
-                    showDashboard()
+                    showSubjectTests(spinner.selectedItem.toString())
                 }
             }
         }
@@ -213,29 +417,70 @@ setBackgroundColor(Color.rgb(37, 99, 235))
     }
 
     private fun showHistory() {
-        base("SCORE HISTORY")
+        currentScreen = "history"
+        base("SCORE HISTORY", backAction = { showDashboard() })
+
         if (records.isEmpty()) {
-            addCard(card().apply { addView(text("No scores recorded yet. Tap Add score to begin.")) })
+            addCard(card().apply {
+                addView(text("No scores recorded yet. Tap Add Score to begin."))
+            })
             return
         }
-        records.forEachIndexed { index, r ->
-            val c = card()
-            c.addView(text("${r.subject}  •  ${String.format(Locale.US, "%.1f%%", r.percent)}", 18f, true))
-            c.addView(text("${r.correct} correct out of ${r.total}  •  ${r.date}", 13f))
-            if (r.note.isNotBlank()) c.addView(text(r.note, 13f))
-            val delete = Button(this).apply {
-                text = "Delete this record"
-                isAllCaps = false
-                setOnClickListener {
-                    records.removeAt(index)
-                    saveRecords()
-                    showHistory()
+
+        subjects.forEach { subject ->
+            val subjectRecords = records.filter { it.subject == subject }
+            if (subjectRecords.isNotEmpty()) {
+                val section = card()
+                section.addView(text(subject, 17f, true))
+                subjectRecords.forEachIndexed { index, record ->
+                    val testNumber = subjectRecords.size - index
+                    section.addView(text("Test $testNumber", 15f, true))
+                    section.addView(text(
+                        "${String.format(Locale.US, "%.1f%%", record.percent)} • " +
+                            "${record.correct}/${record.total} correct • ${record.date}",
+                        13f
+                    ))
+                    if (record.note.isNotBlank()) {
+                        section.addView(text(record.note, 13f))
+                    }
+                    section.addView(deleteButton(record) { showHistory() })
+                    val divider = View(this).apply {
+                        setBackgroundColor(Color.rgb(225, 229, 235))
+                    }
+                    section.addView(divider,
+                        LinearLayout.LayoutParams(-1, 1).apply {
+                            topMargin = 8
+                            bottomMargin = 8
+                        })
                 }
+                addCard(section)
             }
-            c.addView(delete)
-            addCard(c)
         }
     }
 
-    private fun toast(message: String) = Toast.makeText(this, message, Toast.LENGTH_SHORT).show()
+    private fun deleteButton(record: ScoreRecord, refresh: () -> Unit) =
+        Button(this).apply {
+            text = "Delete test"
+            isAllCaps = false
+            setTextColor(Color.WHITE)
+            setBackgroundColor(Color.rgb(185, 28, 28))
+            setOnClickListener {
+                AlertDialog.Builder(this@MainActivity)
+                    .setTitle("Delete this test?")
+                    .setMessage(
+                        "This will permanently delete this ${record.subject} test record."
+                    )
+                    .setNegativeButton("Cancel", null)
+                    .setPositiveButton("Delete") { _, _ ->
+                        records.remove(record)
+                        saveRecords()
+                        toast("Test deleted.")
+                        refresh()
+                    }
+                    .show()
+            }
+        }
+
+    private fun toast(message: String) =
+        Toast.makeText(this, message, Toast.LENGTH_SHORT).show()
 }
